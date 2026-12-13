@@ -5,6 +5,7 @@ from chemsmart.cli.gaussian import gaussian
 from chemsmart.cli.grouper import grouper
 from chemsmart.cli.iterate import iterate
 from chemsmart.cli.mol import mol
+from chemsmart.cli.multiwfn import multiwfn
 from chemsmart.cli.nciplot import nciplot
 from chemsmart.cli.orca import orca
 from chemsmart.cli.pka import pka
@@ -24,6 +25,7 @@ subcommands = [
     mol,
     nciplot,
     pyscf,
+    multiwfn,
     sterimol,
     thermochemistry,
     database,

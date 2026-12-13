@@ -343,8 +343,8 @@ class Config:
     def configure_paths_interactively(self) -> None:
         """Interactively prompt for optional software folder paths.
 
-        Prompts the user for the Gaussian g16, ORCA, NCIPLOT, and customized
-        scratch folders.
+        Prompts the user for the Gaussian g16, ORCA, NCIPLOT, Multiwfn, and
+        customized scratch folders.
         Pressing Enter skips a prompt.
 
         Uses :func:`click.prompt` so the prompts work correctly on all
@@ -359,6 +359,7 @@ class Config:
             ("Gaussian g16", "~/bin/g16", "Gaussian g16 folder"),
             ("ORCA", "~/bin/orca_6_0_0", "ORCA folder"),
             ("NCIPLOT", "~/bin/nciplot", "NCIPLOT folder"),
+            ("Multiwfn", "~/bin/Multiwfn", "Multiwfn folder"),
             ("scratch", "~/scratch", "SCRATCH folder"),
         ]:
             try:
@@ -736,6 +737,36 @@ def nciplot(ctx, folder):
     "--folder",
     type=str,
     required=True,
+    help="Path to the Multiwfn installation folder.",
+)
+def multiwfn(ctx, folder):
+    """
+    Configure paths to the Multiwfn installation folder.
+
+    Multiwfn is not installed by CHEMSMART. Download it from
+    http://sobereva.com/multiwfn (available for Windows, Linux, macOS),
+    then point CHEMSMART to your installation folder.
+
+    Replaces '~/bin/Multiwfn' with the specified folder in YAML files.
+
+    Examples:
+        chemsmart config multiwfn --folder <MULTIWFNFOLDER>
+    """
+    cfg = ctx.obj["cfg"]
+    folder = os.path.abspath(os.path.expanduser(folder))
+    if not os.path.isdir(folder):
+        raise click.BadParameter(f"Multiwfn folder not found: {folder}")
+    logger.info(f"Configuring Multiwfn with folder: {folder}")
+    update_yaml_files(cfg.chemsmart_server, "~/bin/Multiwfn", folder)
+
+
+@config.command()
+@click.pass_context
+@click.option(
+    "-f",
+    "--folder",
+    type=str,
+    required=True,
     help="Path to the Scratch folder.",
 )
 def scratch(ctx, folder):
@@ -802,6 +833,7 @@ config.add_command(gaussian)
 config.add_command(orca)
 config.add_command(pyscf)
 config.add_command(nciplot)
+config.add_command(multiwfn)
 config.add_command(scratch)
 config.add_command(ccdc)
 

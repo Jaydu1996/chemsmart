@@ -88,3 +88,17 @@ NCIPLOT:
     ENVARS: |
         export SCRATCH=~/scratch  # required if scratch is true
         export NCIPLOT_HOME=~/bin/nciplot
+
+MULTIWFN:
+    # Multiwfn is not installed by CHEMSMART. Download it from
+    # http://sobereva.com/multiwfn (available for Windows, Linux, macOS)
+    # and set EXEFOLDER to your Multiwfn installation directory.
+    EXEFOLDER: ~/bin/Multiwfn  # e.g. C:\Multiwfn on Windows
+    LOCAL_RUN: True  # Multiwfn jobs run locally (interactive stdin driver)
+    SCRATCH: False  # run in job folder by default
+    CONDA_ENV: |
+        source ~/miniconda3/etc/profile.d/conda.sh
+        conda activate ~/miniconda3/envs/chemsmart
+    MODULES: null
+    SCRIPTS: null
+    ENVARS: null

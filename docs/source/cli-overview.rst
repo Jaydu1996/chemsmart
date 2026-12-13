@@ -177,6 +177,7 @@ These options are only available with ``chemsmart sub``:
 -  ``orca``: Run or submit ORCA jobs
 -  ``xtb``: Run or submit xTB jobs
 -  ``crest``: Run or submit CREST conformational search jobs
+-  ``multiwfn``: Run or submit Multiwfn wavefunction analysis jobs
 -  ``mol``: Run PyMOL visualization and analysis jobs
 -  ``thermochemistry``: Run thermochemistry analysis jobs
 -  ``grouper``: Run structure grouping jobs
@@ -194,6 +195,7 @@ For specific job types, see the detailed tutorials:
 -  :doc:`pyscf-cli-options`
 -  :doc:`xtb-cli-options`
 -  :doc:`crest-cli-options`
+-  :doc:`multiwfn-cli-options`
 -  :doc:`pymol-cli-options`
 -  :doc:`thermochemistry-analysis`
 -  :doc:`grouper-cli-options`

@@ -29,6 +29,7 @@ pytest_plugins = [
     "tests.fixtures.pymol",
     "tests.fixtures.pka",
     "tests.fixtures.pyscf",
+    "tests.fixtures.multiwfn",
 ]
 
 

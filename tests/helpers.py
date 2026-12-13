@@ -30,6 +30,7 @@ from requests.exceptions import HTTPError as RequestsHTTPError
 
 from chemsmart.cli.gaussian.gaussian import gaussian
 from chemsmart.cli.job import click_folder_options
+from chemsmart.cli.multiwfn import multiwfn
 from chemsmart.cli.nciplot.nciplot import nciplot
 from chemsmart.cli.pyscf import pyscf
 from chemsmart.cli.run import run
@@ -1239,6 +1240,19 @@ def run_mol_and_capture_kwargs(job_class_path, cli_args):
     with patch(job_class_path) as mock_job_cls:
         mock_job_cls.return_value = MagicMock()
         result = invoke_mol_cli(cli_args)
+        call_kwargs = None
+        if mock_job_cls.call_args is not None:
+            call_kwargs = mock_job_cls.call_args.kwargs
+    return result, call_kwargs
+
+
+def run_multiwfn_and_capture_kwargs(cli_args, module, job_cls_name):
+    """Invoke the Multiwfn CLI and capture the patched job constructor."""
+    with patch.object(module, job_cls_name) as mock_job_cls:
+        mock_job_cls.return_value = MagicMock()
+        result = CliRunner().invoke(
+            multiwfn, cli_args, catch_exceptions=False, obj={}
+        )
         call_kwargs = None
         if mock_job_cls.call_args is not None:
             call_kwargs = mock_job_cls.call_args.kwargs

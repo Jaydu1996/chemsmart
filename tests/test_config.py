@@ -898,7 +898,7 @@ class TestConfigurePathsInteractively:
     """Tests for Config.configure_paths_interactively."""
 
     def test_updates_yaml_for_provided_paths(self, tmp_path):
-        """When the user provides all three paths, update_yaml_files is called for each."""
+        """When the user provides all paths, update_yaml_files is called for each."""
         cfg = Config()
         with (
             patch.object(
@@ -913,16 +913,20 @@ class TestConfigurePathsInteractively:
                 "/path/to/g16",
                 "/path/to/orca",
                 "/path/to/nci",
+                "/path/to/multiwfn",
                 "/path/to/scratch",
             ]
             cfg.configure_paths_interactively()
 
-        assert mock_update.call_count == 4
+        assert mock_update.call_count == 5
         mock_update.assert_any_call(tmp_path, "~/bin/g16", "/path/to/g16")
         mock_update.assert_any_call(
             tmp_path, "~/bin/orca_6_0_0", "/path/to/orca"
         )
         mock_update.assert_any_call(tmp_path, "~/bin/nciplot", "/path/to/nci")
+        mock_update.assert_any_call(
+            tmp_path, "~/bin/Multiwfn", "/path/to/multiwfn"
+        )
         mock_update.assert_any_call(tmp_path, "~/scratch", "/path/to/scratch")
 
     def test_skips_when_all_prompts_empty(self, tmp_path):
@@ -953,8 +957,8 @@ class TestConfigurePathsInteractively:
             patch("chemsmart.cli.config.update_yaml_files") as mock_update,
             patch("chemsmart.cli.config.click.prompt") as mock_prompt,
         ):
-            # Provide Gaussian, skip ORCA and NCIPLOT
-            mock_prompt.side_effect = ["/opt/g16", "", "", ""]
+            # Provide Gaussian, skip the other programs and scratch.
+            mock_prompt.side_effect = ["/opt/g16", "", "", "", ""]
             cfg.configure_paths_interactively()
 
         assert mock_update.call_count == 1

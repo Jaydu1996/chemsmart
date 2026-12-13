@@ -10,6 +10,7 @@ from chemsmart.settings.executable import (  # noqa: F401
     CRESTExecutable,
     Executable,
     GaussianExecutable,
+    MultiwfnExecutable,
     NCIPLOTExecutable,
     ORCAExecutable,
     PySCFExecutable,

@@ -242,3 +242,53 @@ gaussian_fchk_num_atoms_pattern = r"Number of atoms\s+I\s+(\d+)\s*"
 gaussian_fchk_force_constants_pattern = (
     r"Cartesian Force Constants\s+R\s+N=\s*(\d+)\s*"
 )
+
+# Multiwfn CDFT atom tables written to CDFT.txt by main function 22, option 2.
+multiwfn_cdft_atom_row_pattern = r"^\s*(\d+)\(\s*([A-Za-z]+)\s*\)"
+multiwfn_cdft_combined_header_pattern = r"Atom\s+q\(N\)\s+q\(N\+1\)\s+q\(N-1\)"
+multiwfn_cdft_philicity_header_pattern = (
+    r"Atom\s+Electrophilicity\s+Nucleophilicity"
+)
+multiwfn_cdft_softness_header_pattern = (
+    r"Atom\s+s-\s+s\+\s+s0\s+s\+/s-\s+s-/s\+\s+s\(2\)"
+)
+multiwfn_cdft_global_patterns = {
+    "IP_eV": rf"First vertical IP:.*?({float_pattern_with_exponential})\s*eV",
+    "EA_eV": rf"First vertical EA:.*?({float_pattern_with_exponential})\s*eV",
+    "hardness_eV": rf"Hardness.*?({float_pattern_with_exponential})\s*eV",
+    "softness_eV^-1": rf"Softness:.*?({float_pattern_with_exponential})\s*eV\^-1",
+    "electrophilicity_eV": rf"Electrophilicity index:.*?({float_pattern_with_exponential})\s*eV",
+    "nucleophilicity_eV": rf"Nucleophilicity index:.*?({float_pattern_with_exponential})\s*eV",
+    "E_N_Hartree": rf"E\(N\):\s*({float_pattern_with_exponential})",
+    "E_Np1_Hartree": rf"E\(N\+1\):\s*({float_pattern_with_exponential})",
+    "E_Nm1_Hartree": rf"E\(N-1\):\s*({float_pattern_with_exponential})",
+}
+
+# Multiwfn quantitative molecular-surface analysis minima and completion.
+multiwfn_alie_minimum_row_pattern = (
+    r"^\s*\*?\s*(\d+)\s+"
+    + r"\s+".join(f"({float_pattern_with_exponential})" for _ in range(6))
+    + r"\s*$"
+)
+multiwfn_alie_num_minima_pattern = r"The number of surface minima:\s*(\d+)"
+multiwfn_alie_maxima_header_pattern = r"The number of surface maxima:"
+
+# Multiwfn pi-LMO identification and Mulliken population output.
+multiwfn_pipop_population_row_pattern = (
+    rf"Atom\s+(\d+)\(\s*([A-Za-z]+)\s*\)\s+Population:\s+"
+    rf"({float_pattern_with_exponential})\s+Net charge:\s+"
+    rf"({float_pattern_with_exponential})"
+)
+multiwfn_pipop_num_orbitals_pattern = r"Total number of pi orbitals:\s*(\d+)"
+multiwfn_pipop_num_electrons_pattern = (
+    rf"Total number of electrons in pi orbitals:\s*"
+    rf"({float_pattern_with_exponential})"
+)
+multiwfn_pipop_total_net_charge_pattern = (
+    rf"Total net charge:\s*({float_pattern_with_exponential})"
+)
+
+# Integer settings in Multiwfn's settings.ini; format with the option name.
+multiwfn_ini_integer_option_pattern = (
+    r"(?im)^(\s*{option}\s*=\s*)[+-]?\d+(?=\s*(?:!.*)?$)"
+)

@@ -466,3 +466,34 @@ class PySCFExecutable(Executable):
             )
             return os.path.join(self.executable_folder, interpreter)
         return sys.executable
+
+
+class MultiwfnExecutable(Executable):
+    """
+    Executable handler for Multiwfn wavefunction analysis software.
+
+    Multiwfn is available for Windows, Linux, and macOS from
+    http://sobereva.com/multiwfn. Users must install Multiwfn themselves
+    and point EXEFOLDER in their server YAML to their Multiwfn
+    installation directory (the folder containing the Multiwfn binary).
+    When EXEFOLDER is null or omitted, Multiwfn is resolved from PATH.
+    """
+
+    PROGRAM = "MULTIWFN"
+    REQUIRES_EXEFOLDER = False
+
+    def get_executable(self):
+        """
+        Get the full path to the Multiwfn executable.
+
+        Returns:
+            str: Full path to the Multiwfn binary if executable_folder is
+            set (Multiwfn.exe on Windows, Multiwfn on Linux/macOS),
+            otherwise the bare executable name for PATH resolution.
+        """
+        executable_name = (
+            "Multiwfn.exe" if platform.system() == "Windows" else "Multiwfn"
+        )
+        if self.executable_folder is not None:
+            return os.path.join(self.executable_folder, executable_name)
+        return executable_name

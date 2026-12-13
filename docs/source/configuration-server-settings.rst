@@ -275,8 +275,8 @@ set environment variables, or activate conda environments. Use the pipe (``|``) 
 Program-Specific Sections
 =========================
 
-Each computational chemistry program (GAUSSIAN, ORCA, XTB, CREST, NCIPLOT) has its own configuration section. These
-sections define program-specific paths, execution settings, and environment variables.
+Each computational chemistry program (GAUSSIAN, ORCA, XTB, CREST, NCIPLOT, MULTIWFN) has its own configuration section.
+These sections define program-specific paths, execution settings, and environment variables.
 
 GAUSSIAN Section
 ----------------
@@ -770,6 +770,43 @@ ENVARS
    ENVARS: |
        export SCRATCH=~/scratch
        export NCIPLOT_HOME=~/bin/nciplot
+
+MULTIWFN Section
+----------------
+
+Configuration for the external Multiwfn wavefunction analysis program. See :doc:`multiwfn-cli-options` for supported
+analyses and examples.
+
+EXEFOLDER
+^^^^^^^^^
+
+**Type:** String or ``null``
+
+**Description:** Path to the directory containing the Multiwfn executable. Set to ``null`` or omit this key to resolve
+``Multiwfn`` from ``PATH``. ``chemsmart config multiwfn --folder /path/to/Multiwfn`` validates and sets this directory.
+When configured, CHEMSMART also exports it as ``Multiwfnpath`` for the child process.
+
+SCRATCH
+^^^^^^^
+
+**Type:** Boolean or ``null``
+
+**Description:** Default scratch mode when neither ``--scratch`` nor ``--no-scratch`` is supplied. Multiwfn's runner
+class default is ``False``, so jobs run in their job folders unless scratch is enabled. Analysis files are copied back
+to the job folder after a scratch run.
+
+**Example:**
+
+.. code:: yaml
+
+   MULTIWFN:
+       EXEFOLDER: ~/bin/Multiwfn
+       LOCAL_RUN: True
+       SCRATCH: False
+       CONDA_ENV: null
+       MODULES: null
+       SCRIPTS: null
+       ENVARS: null
 
 Complete Configuration Examples
 ===============================
