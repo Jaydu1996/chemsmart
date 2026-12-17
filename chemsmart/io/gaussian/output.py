@@ -31,6 +31,7 @@ from chemsmart.utils.repattern import (
     oniom_gridpoint_pattern,
     scf_energy_pattern,
     spin_squared_pattern,
+    td_energy_pattern,
 )
 from chemsmart.utils.utils import (
     get_range_from_list,
@@ -1016,21 +1017,27 @@ class Gaussian16Output(GaussianFileMixin):
     def modredundant_group(self):
         return self._get_modredundant_group()
 
-    def _get_route(self):
+    def _route_blocks(self):
+        """Yield the line index and text lines of each echoed route."""
         lines = self.contents
-        stable_route = None
         for i, line in enumerate(lines):
             if not line.startswith("#"):
                 continue
 
             route_lines = [line]
-            for continuation in lines[i + 1 :]:
+            for j in range(i + 1, len(lines)):
+                continuation = lines[j]
                 if not continuation or continuation.startswith(
                     ("------", "#")
                 ):
                     break
                 route_lines.append(continuation)
 
+            yield i, route_lines
+
+    def _get_route(self):
+        stable_route = None
+        for _, route_lines in self._route_blocks():
             route = "".join(route_lines).lower()
             if "stable=opt" in route:
                 # Prefer a subsequent calculation route for Link jobs, but
@@ -1471,11 +1478,135 @@ class Gaussian16Output(GaussianFileMixin):
                 layer_energies[formatted_layer] = float(line.split()[-1])
         return layer_energies
 
+    @property
+    def _td_sections(self):
+        """Return the TD route sections through the selected calculation."""
+        # Gaussian can wrap a route within a keyword or between keywords.
+        routes = [
+            (start, (" ".join(lines).lower(), "".join(lines).lower()))
+            for start, lines in self._route_blocks()
+        ]
+        td_keyword = re.compile(r"(?:^|[\s#])(?:td|tda)(?=[\s=(/]|$)")
+        td_steps = [
+            i
+            for i, (_, forms) in enumerate(routes)
+            if any(td_keyword.search(route) for route in forms)
+        ]
+        if not td_steps:
+            return None
+
+        # Pair the electronic energy with the frequency calculation when a
+        # separate Link1 step (for example a vertical TD calculation) follows it.
+        freq_keyword = re.compile(r"(?:^|[\s#])freq(?=[\s=(]|$)")
+        target = next(
+            (
+                i
+                for i in range(len(routes) - 1, -1, -1)
+                if any(freq_keyword.search(route) for route in routes[i][1])
+            ),
+            len(routes) - 1,
+        )
+        if target not in td_steps:
+            return None
+
+        return [
+            (
+                routes[step][0],
+                (
+                    routes[step + 1][0]
+                    if step + 1 < len(routes)
+                    else len(self.contents)
+                ),
+                routes[step][1],
+            )
+            for step in td_steps
+            if step <= target
+        ]
+
+    def _td_energy_records(self, start, end):
+        """Yield finite TD total energies and their explicitly selected roots."""
+        pattern = re.compile(td_energy_pattern)
+        state_pattern = re.compile(r"^Excited State\s+(\d+)\s*:")
+        state = selected_root = None
+        for line in self.contents[start:end]:
+            match = state_pattern.match(line)
+            if match:
+                state = int(match[1])
+                selected_root = None
+            elif line.startswith("This state for optimization"):
+                selected_root = state
+            elif line.startswith("Total Energy,"):
+                match = pattern.fullmatch(line)
+                if match:
+                    energy = float(match[1].lower().replace("d", "e"))
+                    if np.isfinite(energy):
+                        yield energy, selected_root
+                selected_root = None
+
+    @property
+    def td_root(self):
+        """Return the root for the final TD energy, or an explicit route root.
+
+        Return None if the final valid energy has no state marker and the
+        selected route has no Root option. Root is relative to the reference
+        state used by Gaussian.
+        """
+        sections = self._td_sections
+        if sections is None:
+            return None
+        start, end, forms = sections[-1]
+        records = list(self._td_energy_records(start, end))
+        if records and records[-1][1] is not None:
+            return records[-1][1]
+        pattern = re.compile(
+            r"(?:^|[\s#])(?:td|tda)\s*(?:=\s*)?"
+            r"(?:\([^)]*?\b)?root\s*=\s*(\d+)\b"
+        )
+        for route in forms:
+            match = pattern.search(route)
+            if match:
+                return int(match[1])
+        return None
+
+    @property
+    def td_energies(self):
+        """Return selected-root totals in Hartree through the selected step.
+
+        Return None for a non-TD step. Raise ValueError if the selected
+        TD step has no valid total energy.
+        """
+        sections = self._td_sections
+        if sections is None:
+            return None
+
+        energies = []
+        for start, end, _ in sections:
+            step_energies = [
+                energy for energy, _ in self._td_energy_records(start, end)
+            ]
+            if start == sections[-1][0] and not step_energies:
+                raise ValueError(
+                    f"{self.filename}: TD calculation has no target-state "
+                    "total electronic energy (Total Energy, E(TD-HF/TD-DFT))."
+                )
+            energies.extend(step_energies)
+        return energies
+
     @cached_property
     def energies(self):
         """
         Return energies of the system.
         """
+        td_energies = self.td_energies
+        if td_energies is not None:
+            if self.is_link:
+                # Keep the stability energy aligned with its geometry frame.
+                first_td_line = self._td_sections[0][0]
+                for line in reversed(self.contents[:first_td_line]):
+                    match = re.search(scf_energy_pattern, line)
+                    if match:
+                        return [float(match[1]), *td_energies]
+            return td_energies
         if len(self.mp2_energies) == 0 and len(self.oniom_energies) == 0:
             return self.scf_energies
         elif len(self.mp2_energies) != 0:

@@ -33,6 +33,10 @@ frozen_coordinates_pattern = (
     r"\s*([A-Z][a-z]?)\s+(-1|0)\s+(-?\d+\.\d*)\s+(-?\d+\.\d*)\s+(-?\d+\.\d*)"
 )
 scf_energy_pattern = r"SCF Done:\s+E\([^)]*\)\s*=\s*([-.\d]+)"
+td_energy_pattern = (
+    r"^Total Energy,\s*E\(TD-HF/TD-DFT\)\s*=\s*"
+    r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][+-]?\d+)?)\s*$"
+)
 spin_squared_pattern = (
     r"S\*\*2 before annihilation\s+([-+0-9.DEde]+),"
     r"\s+after\s+([-+0-9.DEde]+)"
@@ -176,6 +180,9 @@ gaussian_mm_element_type_charge_neg_pattern = (
 gaussian_mm_element_type_charge_pos_pattern = (
     r"^([A-Za-z][a-z]?)-(.+)-(\d+(?:\.\d+)?)$"
 )
+
+# Gaussian fragment-guess atom label, e.g. C(Fragment=1); match case-insensitively
+gaussian_fragment_id_pattern = r"\bfragment\s*=\s*(\d+)"
 
 # Pattern to find multiple consecutive spaces in strings
 element_partition_split_pattern = r"[\s:_-]+"
