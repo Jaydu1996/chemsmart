@@ -8405,6 +8405,20 @@ class TestCCDCIntegration:
         assert env["CHEMSMART_CSD_TEST_KEEP"] == "settings_value"
         assert os.environ["CHEMSMART_CSD_TEST_KEEP"] == "shell_value"
 
+    def test_csd_environment_keeps_licensing_values_out_of_logs(
+        self, monkeypatch, caplog
+    ):
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        key = "CCDC_LICENSING_CONFIGURATION"
+        monkeypatch.setenv(key, "la-code;SHELL-EXAMPLE")
+        with caplog.at_level("DEBUG"):
+            configure_csd_environment({key: "la-code;FILE-EXAMPLE"})
+        assert key in caplog.text
+        assert "SHELL-EXAMPLE" not in caplog.text
+        assert "FILE-EXAMPLE" not in caplog.text
+        assert os.environ[key] == "la-code;SHELL-EXAMPLE"
+
     def test_user_settings_ccdc_envars(self, tmp_path, monkeypatch):
         """User settings expose the CCDC environment mapping."""
         from chemsmart.settings.user import CHEMSMARTUserSettings
@@ -8595,6 +8609,45 @@ class TestCCDCIntegration:
         )
         assert env == {}
         assert "CHEMSMART_CSD_TEST_NONE" not in os.environ
+
+    def test_configure_csd_environment_skips_placeholders(self, monkeypatch):
+        """Values still under a template placeholder folder are not
+        exported, so they cannot override a working CSD installation."""
+        from chemsmart.io.molecules.ccdc import (
+            CCDC_FOLDER_PLACEHOLDER,
+            SITE_PACKAGES_PLACEHOLDER,
+            configure_csd_environment,
+        )
+
+        names = [
+            "CSDHOME",
+            "GOLD_DIR",
+            "CCDC_MOGUL_DATA",
+            "CCDC_MOGUL_INITIALISATION_FILE",
+            "CCDC_LICENSING_CONFIGURATION",
+        ]
+        for name in names + ["CHEMSMART_CSD_TEST_OTHER"]:
+            monkeypatch.delenv(name, raising=False)
+        root = CCDC_FOLDER_PLACEHOLDER
+        env = configure_csd_environment(
+            envars={
+                "CSDHOME": f"{root}/ccdc-software",
+                "GOLD_DIR": f"{root}/ccdc-software/gold/GOLD",
+                "CCDC_MOGUL_DATA": f"{root}/ccdc-data/mogul",
+                "CCDC_MOGUL_INITIALISATION_FILE": (
+                    f"{SITE_PACKAGES_PLACEHOLDER}/ccdc/parameter_files/mogul.ini"
+                ),
+                "CCDC_LICENSING_CONFIGURATION": (
+                    "lf-server;http://SERVER-NAME:PORT"
+                ),
+                # a real path that merely starts with the same characters
+                "CHEMSMART_CSD_TEST_OTHER": f"{root}-real/ccdc-software",
+            }
+        )
+        assert env == {
+            "CHEMSMART_CSD_TEST_OTHER": f"{root}-real/ccdc-software"
+        }
+        assert not any(name in os.environ for name in names)
 
     def test_csd_api_available_licence_failure(self, monkeypatch):
         """An installed but unlicensed ccdc package returns False."""

@@ -451,13 +451,20 @@ environment running CHEMSMART:
    CCDC:
      CCDC_ISOSTAR_DATA_DIRECTORY: /home/user/CCDC/ccdc-data/isostar
      CCDC_MOGUL_DATA: /home/user/CCDC/ccdc-data/mogul
-     CCDC_MOGUL_INITIALISATION_FILE: $PYTHONHOME/lib/python3.10/site-packages/ccdc/parameter_files/mogul.ini
+     CCDC_MOGUL_INITIALISATION_FILE: /path/to/site-packages/ccdc/parameter_files/mogul.ini
      CCDC_CROSSMINER_DATABASE: /home/user/CCDC/ccdc-data/crossminer/csd_pdb_crossminer.feat
      CCDC_CROSSMINER_FEATURE_DEFINITIONS: /home/user/CCDC/ccdc-data/crossminer/feature_definitions
      GOLD_DIR: /home/user/CCDC/ccdc-software/gold/GOLD
 
-If your installation also uses ``CSDHOME`` for the CCDC software root, it can be set with ``chemsmart config ccdc
---folder <CCDC_SOFTWARE_FOLDER>`` or added to the same ``CCDC`` mapping.
+Run ``chemsmart config ccdc`` to restore a missing or empty CCDC section from the template. If an old CCDC value is a
+scalar or a list, CHEMSMART backs up the original file as ``usersettings.yaml.<unique-id>.bak`` alongside it before
+replacing that section. Existing configured paths are preserved. Template placeholders are never exported.
+
+Use ``chemsmart config ccdc --folder ~/CCDC`` to set the installation location. The root can have any name. The example
+layout has sibling ``ccdc-software`` and ``ccdc-data`` directories. CHEMSMART sets ``CSDHOME`` to
+``<folder>/ccdc-software``. If data is installed separately, edit the data paths before uncommenting them. For Mogul,
+pass ``--mogul-ini`` with the actual path to ``ccdc/parameter_files/mogul.ini`` in the CSD Python API installation. This
+avoids assuming a Python version or requiring ``PYTHONHOME``.
 
 CHEMSMART loads this mapping and exports the variables into the environment before importing the ``ccdc`` package;
 variables already set in the shell take precedence and are not overwritten. If the CSD Python API is not installed or

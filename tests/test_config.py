@@ -14,19 +14,20 @@ from chemsmart.cli.config import (
     update_yaml_files,
 )
 from chemsmart.utils.io import update_powershell_profiles, update_windows_env
-from tests.helpers import invoke_config_server
+from tests.helpers import invoke_config_server, read_yaml_file
 
 
 class TestConfig:
     @pytest.mark.parametrize("folder_name", ["CCDC software", "O'Brien CCDC"])
     def test_configure_ccdc_preserves_mappings_and_special_paths(
-        self, tmp_path, monkeypatch, folder_name
+        self, tmp_path, monkeypatch, make_ccdc_folder, folder_name
     ):
+        """Without a placeholder, CSDHOME is set to <folder>/ccdc-software
+        and other mappings and comments are kept."""
         from ruamel.yaml import YAML
 
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        folder = tmp_path / folder_name
-        folder.mkdir()
+        folder = make_ccdc_folder(folder_name)
         cfg = Config()
         cfg.chemsmart_dest.mkdir()
         path = cfg.chemsmart_usersettings
@@ -38,22 +39,416 @@ class TestConfig:
         text = path.read_text()
         data = YAML().load(text)
         assert data["OTHER"]["CSDHOME"] == "/other"
-        assert data["CCDC"] == {"CSDHOME": str(folder), "GOLD_DIR": "/keep"}
+        assert data["CCDC"] == {
+            "CSDHOME": f"{folder}/ccdc-software",
+            "GOLD_DIR": "/keep",
+        }
         assert "# keep this comment" in text
         assert "# keep this too" in text
+
+    @pytest.mark.parametrize(
+        "folder",
+        [
+            "/Applications/CCDC",
+            "~/O'Brien CCDC",
+            r"C:\Program Files\CCDC",
+            "/opt/ccdc #2",
+            "/opt/ccdc: v2",
+            "'quoted'",
+            "/Applications/CCDC/",
+        ],
+    )
+    def test_configure_ccdc_replaces_template_placeholder(
+        self, tmp_path, monkeypatch, folder
+    ):
+        """``-f`` replaces ``/path/to/CCDC`` with the CCDC installation
+        folder in every template line, quoting only when YAML needs it;
+        every other line is kept."""
+        from ruamel.yaml import YAML
+
+        from chemsmart.io.molecules.ccdc import CCDC_FOLDER_PLACEHOLDER
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        cfg = Config()
+        monkeypatch.setattr(cfg, "_check_ccdc_folder", lambda path: path)
+        template = (cfg.chemsmart_template / "usersettings.yaml").read_text()
+
+        cfg.configure_ccdc(folder)
+
+        text = cfg.chemsmart_usersettings.read_text()
+        assert CCDC_FOLDER_PLACEHOLDER not in text
+        root = folder.rstrip("/")
+        uncommented = YAML().load(text.replace("\n#  ", "\n  "))["CCDC"]
+        assert uncommented["CSDHOME"] == f"{root}/ccdc-software"
+        assert uncommented["GOLD_DIR"] == f"{root}/ccdc-software/gold/GOLD"
+        assert uncommented["CCDC_MOGUL_DATA"] == f"{root}/ccdc-data/mogul"
+        assert uncommented["CCDC_CROSSMINER_DATABASE"] == (
+            f"{root}/ccdc-data/crossminer/csd_pdb_crossminer.feat"
+        )
+        assert YAML().load(text)["CCDC"] == {
+            "CSDHOME": f"{root}/ccdc-software"
+        }
+        unchanged = [
+            line
+            for line in template.splitlines()
+            if CCDC_FOLDER_PLACEHOLDER not in line
+        ]
+        assert [
+            line
+            for line in text.splitlines()
+            if root not in line and "ccdc #2" not in line
+        ] == unchanged
+
+    def test_configure_ccdc_real_installation_folder(
+        self,
+        tmp_path,
+        monkeypatch,
+        make_ccdc_folder,
+        caplog,
+    ):
+        """A standard installation fills every path from one folder."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        root = make_ccdc_folder()
+        cfg = Config()
+        cfg.configure_ccdc(str(root))
+
+        text = cfg.chemsmart_usersettings.read_text()
+        assert f"  CSDHOME: {root}/ccdc-software\n" in text
+        assert f"#  GOLD_DIR: {root}/ccdc-software/gold/GOLD\n" in text
+        assert (
+            f"#  CCDC_ISOSTAR_DATA_DIRECTORY: {root}/ccdc-data/isostar\n"
+            in (text)
+        )
+        assert "ccdc-software/ccdc-data" not in text
+        assert "No ccdc-data folder" not in caplog.text
+        # Values only the user can give keep their commented template lines.
+        template = (cfg.chemsmart_template / "usersettings.yaml").read_text()
+        for line in template.splitlines():
+            if "MOGUL_INIT" in line or "LICENSING" in line:
+                assert line.startswith("#  ") and line in text
+
+    @pytest.mark.parametrize("placeholder", [True, False])
+    def test_configure_ccdc_explicit_values(
+        self,
+        tmp_path,
+        monkeypatch,
+        make_ccdc_folder,
+        placeholder,
+    ):
+        """``mogul_ini`` and ``licensing`` are written uncommented right
+        after the live CCDC keys and before the commented lines, replacing
+        their commented lines rather than duplicating them, whether the file
+        still has the template placeholders or not."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        ini = tmp_path / "other env" / "mogul.ini"
+        ini.parent.mkdir()
+        ini.write_text("")
+        licensing = "lf-server;http://licence.example.org:8090"
+        root = make_ccdc_folder()
+        cfg = Config()
+        if not placeholder:
+            cfg.chemsmart_dest.mkdir()
+            cfg.chemsmart_usersettings.write_text(
+                "EMAIL: a@b.c\n"
+                "CCDC:\n"
+                "  CSDHOME: /old\n"
+                "#  CCDC_MOGUL_INITIALISATION_FILE: x\n"
+                "#  GOLD_DIR: y\n"
+                "#  CCDC_LICENSING_CONFIGURATION: z\n"
+            )
+
+        cfg.configure_ccdc(str(root), mogul_ini=str(ini), licensing=licensing)
+
+        text = cfg.chemsmart_usersettings.read_text()
+        lines = text.splitlines()
+        start = lines.index("CCDC:")
+        assert lines[start + 1 : start + 4] == [
+            f"  CSDHOME: {root}/ccdc-software",
+            f"  CCDC_MOGUL_INITIALISATION_FILE: {ini}",
+            f"  CCDC_LICENSING_CONFIGURATION: {licensing}",
+        ]
+        assert lines[start + 4].startswith("#  ")
+        assert text.count("CCDC_MOGUL_INITIALISATION_FILE") == 1
+        assert text.count("CCDC_LICENSING_CONFIGURATION") == 1
+        assert YAML().load(text)["CCDC"] == {
+            "CSDHOME": f"{root}/ccdc-software",
+            "CCDC_MOGUL_INITIALISATION_FILE": str(ini),
+            "CCDC_LICENSING_CONFIGURATION": licensing,
+        }
+
+    @pytest.mark.parametrize(
+        "licensing",
+        [
+            "",
+            "lf-server",
+            "lf-server;",
+            "key-only",
+            "lf-server;http://SERVER-NAME:PORT",
+        ],
+    )
+    def test_configure_ccdc_invalid_licensing_raises(
+        self, tmp_path, monkeypatch, make_ccdc_folder, licensing
+    ):
+        """Malformed or unedited licensing values are rejected and nothing
+        is written."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        cfg = Config()
+        with pytest.raises(ValueError):
+            cfg.configure_ccdc(str(make_ccdc_folder()), licensing=licensing)
+        assert not cfg.chemsmart_usersettings.exists()
+
+    @pytest.mark.parametrize(
+        "original",
+        [
+            # no trailing newline: the new line must not be glued on
+            "CCDC:\n  CSDHOME: /old",
+            # flow-style mapping: no "CCDC:" header line to insert under,
+            # so the key is added through a YAML round trip instead
+            "EMAIL: a@b.c\nCCDC: {CSDHOME: /old}\n",
+        ],
+    )
+    def test_configure_ccdc_explicit_value_unusual_layout(
+        self, tmp_path, monkeypatch, make_ccdc_folder, original
+    ):
+        """``mogul_ini`` is written correctly into files the template did
+        not produce."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        ini = tmp_path / "mogul.ini"
+        ini.write_text("")
+        root = make_ccdc_folder()
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        cfg.chemsmart_usersettings.write_text(original)
+
+        cfg.configure_ccdc(str(root), mogul_ini=str(ini))
+
+        text = cfg.chemsmart_usersettings.read_text()
+        assert YAML().load(text)["CCDC"] == {
+            "CSDHOME": f"{root}/ccdc-software",
+            "CCDC_MOGUL_INITIALISATION_FILE": str(ini),
+        }
+        assert text.count("CCDC_MOGUL_INITIALISATION_FILE") == 1
+
+    def test_configure_ccdc_missing_mogul_ini_raises(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """A nonexistent ``mogul_ini`` is rejected and nothing is written."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        cfg = Config()
+        with pytest.raises(FileNotFoundError, match="Mogul initialisation"):
+            cfg.configure_ccdc(
+                str(make_ccdc_folder()), mogul_ini=str(tmp_path / "nope.ini")
+            )
+        assert not cfg.chemsmart_usersettings.exists()
+
+    def test_configure_ccdc_keeps_edited_mogul_ini(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """Without ``mogul_ini``, a Mogul path the user already set is left
+        alone."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        original = (
+            "CCDC:\n"
+            "  CSDHOME: /path/to/CCDC/ccdc-software\n"
+            "  CCDC_MOGUL_INITIALISATION_FILE: /mine/mogul.ini\n"
+        )
+        cfg.chemsmart_usersettings.write_text(original)
+        cfg.configure_ccdc(str(make_ccdc_folder()))
+        assert "  CCDC_MOGUL_INITIALISATION_FILE: /mine/mogul.ini\n" in (
+            cfg.chemsmart_usersettings.read_text()
+        )
+
+    def test_configure_ccdc_warns_without_ccdc_data(
+        self, tmp_path, monkeypatch, make_ccdc_folder, caplog
+    ):
+        """A missing ccdc-data folder is reported but does not stop
+        configuration; CSDHOME is still set."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        root = make_ccdc_folder(data=False)
+        cfg = Config()
+        cfg.configure_ccdc(str(root))
+
+        assert "No ccdc-data folder in" in caplog.text
+        data = YAML().load(cfg.chemsmart_usersettings.read_text())
+        assert data["CCDC"] == {"CSDHOME": f"{root}/ccdc-software"}
+
+    @pytest.mark.parametrize(
+        "subfolder, hint", [("", ""), ("ccdc-software", "use its parent")]
+    )
+    def test_configure_ccdc_requires_installation_folder(
+        self, tmp_path, monkeypatch, make_ccdc_folder, subfolder, hint
+    ):
+        """A folder without ccdc-software is rejected; giving ccdc-software
+        itself suggests its parent. Nothing is written."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        folder = tmp_path / "other"
+        folder.mkdir()
+        if subfolder:
+            folder = make_ccdc_folder() / subfolder
+        cfg = Config()
+        with pytest.raises(
+            FileNotFoundError, match="No ccdc-software folder in"
+        ) as excinfo:
+            cfg.configure_ccdc(str(folder))
+        assert hint in str(excinfo.value)
+        assert not cfg.chemsmart_usersettings.exists()
+
+    @pytest.mark.parametrize("runs", [1, 2])
+    def test_configure_ccdc_commented_variables_can_be_uncommented(
+        self, tmp_path, monkeypatch, make_ccdc_folder, runs
+    ):
+        """The template's optional CCDC variables are commented out; after
+        ``-f`` (placeholder replaced, or a re-run rewriting the file) each
+        can be uncommented and still gives valid YAML."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        folders = [make_ccdc_folder("CCDC-a"), make_ccdc_folder("CCDC-b")]
+        folders = folders[:runs]
+        cfg = Config()
+        for folder in folders:
+            cfg.configure_ccdc(str(folder))
+
+        text = cfg.chemsmart_usersettings.read_text()
+        commented = [
+            line[1:].split(":")[0].strip()
+            for line in text.splitlines()
+            if line.startswith("#  CCDC_") or line.startswith("#  GOLD_DIR")
+        ]
+        assert commented == [
+            "CCDC_ISOSTAR_DATA_DIRECTORY",
+            "CCDC_MOGUL_DATA",
+            "CCDC_MOGUL_INITIALISATION_FILE",
+            "CCDC_CROSSMINER_DATABASE",
+            "CCDC_CROSSMINER_FEATURE_DEFINITIONS",
+            "GOLD_DIR",
+            "CCDC_LICENSING_CONFIGURATION",
+        ]
+        csdhome = f"{folders[-1]}/ccdc-software"
+        assert YAML().load(text)["CCDC"] == {"CSDHOME": csdhome}
+
+        uncommented = text.replace("\n#  ", "\n  ")
+        ccdc = YAML().load(uncommented)["CCDC"]
+        assert list(ccdc) == ["CSDHOME", *commented]
+        assert ccdc["CSDHOME"] == csdhome
+
+    def test_configure_ccdc_placeholder_in_existing_file(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """The placeholder is also replaced in an existing settings file,
+        keeping its other keys, comments and layout byte for byte."""
+        from chemsmart.io.molecules.ccdc import CCDC_FOLDER_PLACEHOLDER
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        root = make_ccdc_folder()
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        original = (
+            "# my settings\n"
+            "EMAIL:   me@example.com   # odd spacing kept\n"
+            "CCDC:\n"
+            f"    CSDHOME: {CCDC_FOLDER_PLACEHOLDER}/ccdc-software\n"
+            "    GOLD_DIR: /keep\n"
+        )
+        cfg.chemsmart_usersettings.write_text(original)
+
+        cfg.configure_ccdc(str(root))
+
+        assert cfg.chemsmart_usersettings.read_text() == original.replace(
+            CCDC_FOLDER_PLACEHOLDER, str(root)
+        )
 
     def test_configure_ccdc_windows_path(self, tmp_path, monkeypatch):
         from ruamel.yaml import YAML
 
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        monkeypatch.setattr(
-            "chemsmart.cli.config.os.path.exists", lambda _: True
-        )
         cfg = Config()
+        monkeypatch.setattr(cfg, "_check_ccdc_folder", lambda path: path)
         folder = r"C:\Program Files\O'Brien\CCDC"
         cfg.configure_ccdc(folder)
         data = YAML().load(cfg.chemsmart_usersettings.read_text())
-        assert data["CCDC"]["CSDHOME"] == folder
+        assert data["CCDC"]["CSDHOME"] == folder + "/ccdc-software"
+
+    def test_config_ccdc_restores_missing_section(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """Restore the template block without changing unrelated settings."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        folder = make_ccdc_folder("CCDC software")
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        path = cfg.chemsmart_usersettings
+        original = (
+            "# keep this comment\nEMAIL:   user@example.com\n"
+            "OTHER:\n  CSDHOME: /path/to/CCDC/ccdc-software"
+        )
+        path.write_text(original)
+
+        result = CliRunner().invoke(config, ["ccdc", "--folder", str(folder)])
+        assert result.exit_code == 0, result.output
+        text = path.read_text()
+        assert text.startswith(original + "\n")
+        assert YAML().load(text) == {
+            **YAML().load(original),
+            "CCDC": {"CSDHOME": f"{folder}/ccdc-software"},
+        }
+        assert f"#  GOLD_DIR: {folder}/ccdc-software/gold/GOLD" in text
+        assert "#  CCDC_LICENSING_CONFIGURATION:" in text
+
+    @pytest.mark.parametrize("old", ["/path/to/CCDC/ccdc-software", "/old"])
+    def test_configure_ccdc_indented_settings(
+        self, tmp_path, monkeypatch, make_ccdc_folder, old
+    ):
+        """Explicit settings follow the existing mapping's indentation."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        root = make_ccdc_folder()
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        path = cfg.chemsmart_usersettings
+        path.write_text(
+            f"CCDC:\n    CSDHOME: {old}\n    GOLD_DIR: /keep\n"
+            "OTHER:\n    CSDHOME: /path/to/CCDC/ccdc-software\n"
+        )
+        cfg.configure_ccdc(str(root), licensing="la-code;ABC-123")
+        data = YAML().load(path.read_text())
+        assert data["CCDC"] == {
+            "CSDHOME": f"{root}/ccdc-software",
+            "GOLD_DIR": "/keep",
+            "CCDC_LICENSING_CONFIGURATION": "la-code;ABC-123",
+        }
+        assert data["OTHER"] == {"CSDHOME": "/path/to/CCDC/ccdc-software"}
+
+    def test_configure_ccdc_relative_folder(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """A saved folder must still work from a different job directory."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.chdir(tmp_path)
+        root = make_ccdc_folder()
+        cfg = Config()
+        cfg.configure_ccdc(root.name)
+        data = read_yaml_file(cfg.chemsmart_usersettings)
+        assert data["CCDC"]["CSDHOME"] == f"{root}/ccdc-software"
+
+    def test_configure_ccdc_rejects_software_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        (tmp_path / "ccdc-software").touch()
+        cfg = Config()
+        with pytest.raises(FileNotFoundError, match="No ccdc-software folder"):
+            cfg.configure_ccdc(str(tmp_path))
+        assert not cfg.chemsmart_usersettings.exists()
 
     def test_configure_ccdc_adds_section_without_folder(
         self, tmp_path, monkeypatch
@@ -68,28 +463,32 @@ class TestConfig:
         )
         cfg.configure_ccdc()
         text = cfg.chemsmart_usersettings.read_text()
-        assert YAML().load(text) == {"EMAIL": "user@example.com", "CCDC": {}}
+        assert YAML().load(text) == {
+            "EMAIL": "user@example.com",
+            "CCDC": {"CSDHOME": "/path/to/CCDC/ccdc-software"},
+        }
         assert "# retain" in text
 
     def test_configure_ccdc_missing_folder_raises(self, tmp_path, monkeypatch):
-        """A nonexistent --folder raises a clear ValueError."""
+        """A nonexistent --folder raises a clear FileNotFoundError."""
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         cfg = Config()
-        with pytest.raises(ValueError, match="CCDC software folder not found"):
+        with pytest.raises(FileNotFoundError, match="CCDC folder not found"):
             cfg.configure_ccdc(str(tmp_path / "nonexistent"))
         assert not cfg.chemsmart_usersettings.exists()
 
-    def test_configure_ccdc_empty_file(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("original", ["", "null\n"])
+    def test_configure_ccdc_empty_file(self, tmp_path, monkeypatch, original):
         """An empty usersettings.yaml is treated as an empty mapping."""
         from ruamel.yaml import YAML
 
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         cfg = Config()
         cfg.chemsmart_dest.mkdir()
-        cfg.chemsmart_usersettings.write_text("")
+        cfg.chemsmart_usersettings.write_text(original)
         cfg.configure_ccdc()
         assert YAML().load(cfg.chemsmart_usersettings.read_text()) == {
-            "CCDC": {}
+            "CCDC": {"CSDHOME": "/path/to/CCDC/ccdc-software"}
         }
 
     def test_configure_ccdc_non_mapping_file(self, tmp_path, monkeypatch):
@@ -101,40 +500,155 @@ class TestConfig:
         with pytest.raises(ValueError, match="must contain a YAML mapping"):
             cfg.configure_ccdc()
 
-    def test_configure_ccdc_non_mapping_ccdc_section(
-        self, tmp_path, monkeypatch
+    @pytest.mark.parametrize("legacy", ["5", "/old/path", "[one, two]"])
+    @pytest.mark.parametrize("with_folder", [False, True])
+    def test_config_ccdc_repairs_non_mapping_section(
+        self, tmp_path, monkeypatch, make_ccdc_folder, legacy, with_folder
     ):
-        """A non-mapping CCDC section raises a clear ValueError."""
+        """Repair legacy settings once, retaining a recoverable original."""
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         cfg = Config()
         cfg.chemsmart_dest.mkdir()
-        cfg.chemsmart_usersettings.write_text("CCDC: 5\n")
-        with pytest.raises(
-            ValueError, match="CCDC in .* must be a YAML mapping"
-        ):
-            cfg.configure_ccdc()
+        path = cfg.chemsmart_usersettings
+        path.write_text(
+            "# retain\nEMAIL: user@example.com\n"
+            f"CCDC: {legacy}\nPROJECT: 123\n"
+        )
+        original = path.read_bytes()
+        args = ["ccdc"]
+        root = "/path/to/CCDC"
+        if with_folder:
+            root = str(make_ccdc_folder("custom name"))
+            args += ["--folder", root]
+        result = CliRunner().invoke(config, args)
+        assert result.exit_code == 0, result.output
+        assert read_yaml_file(path) == {
+            "EMAIL": "user@example.com",
+            "PROJECT": 123,
+            "CCDC": {"CSDHOME": f"{root}/ccdc-software"},
+        }
+        assert "# retain" in path.read_text()
+        gold = f"#  GOLD_DIR: {root}/ccdc-software/gold/GOLD"
+        assert gold in path.read_text()
+        repaired = path.read_bytes()
+        result = CliRunner().invoke(config, ["ccdc"])
+        assert result.exit_code == 0, result.output
+        assert path.read_bytes() == repaired
+        backups = list(cfg.chemsmart_dest.glob("usersettings.yaml.*.bak"))
+        assert len(backups) == 1
+        assert backups[0].read_bytes() == original
 
-    def test_config_ccdc_command(self, tmp_path, monkeypatch):
-        """``chemsmart config ccdc`` creates the CCDC section via the CLI."""
+    @pytest.mark.parametrize("section", ["", "CCDC:\n", "CCDC: {}\n"])
+    def test_config_ccdc_without_folder(self, tmp_path, monkeypatch, section):
+        """Use the template without activating its example paths."""
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        path = cfg.chemsmart_usersettings
+        path.write_text("EMAIL: user@example.com\n" + section)
+        result = CliRunner().invoke(config, ["ccdc"])
+        assert result.exit_code == 0, result.output
+        settings = read_yaml_file(path)
+        assert settings["EMAIL"] == "user@example.com"
+        assert settings["CCDC"] == {"CSDHOME": "/path/to/CCDC/ccdc-software"}
+        assert configure_csd_environment(settings["CCDC"]) == {}
+        assert "#  CCDC_MOGUL_INITIALISATION_FILE:" in path.read_text()
+        assert "$PYTHONHOME" not in path.read_text()
+        assert not list(cfg.chemsmart_dest.glob("*.bak"))
+
+    def test_config_ccdc_command(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """``chemsmart config ccdc -f`` sets CSDHOME via the CLI."""
         from click.testing import CliRunner
         from ruamel.yaml import YAML
 
         from chemsmart.cli.config import config
 
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        folder = tmp_path / "CCDC software"
-        folder.mkdir()
-
-        runner = CliRunner()
-        result = runner.invoke(config, ["ccdc"])
-        assert result.exit_code == 0, result.output
+        folder = make_ccdc_folder("CCDC software")
         usersettings = tmp_path / ".chemsmart" / "usersettings.yaml"
-        assert "CCDC" in YAML().load(usersettings.read_text())
 
-        result = runner.invoke(config, ["ccdc", "--folder", str(folder)])
+        result = CliRunner().invoke(config, ["ccdc", "-f", str(folder)])
         assert result.exit_code == 0, result.output
         data = YAML().load(usersettings.read_text())
-        assert data["CCDC"]["CSDHOME"] == str(folder)
+        assert data["CCDC"]["CSDHOME"] == f"{folder}/ccdc-software"
+
+    @pytest.mark.parametrize(
+        "args, message",
+        [
+            (["-f", "nonexistent"], "CCDC folder not found"),
+            (["-f", "."], "No ccdc-software folder in"),
+        ],
+    )
+    def test_config_ccdc_command_rejects_missing_folder(
+        self, tmp_path, monkeypatch, args, message
+    ):
+        """Validate a supplied folder before touching the settings file."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(config, ["ccdc", *args])
+        assert result.exit_code == 2
+        assert message in result.output
+        assert not (tmp_path / ".chemsmart" / "usersettings.yaml").exists()
+
+    def test_config_ccdc_command_mogul_ini(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """``-m`` sets the Mogul file; a missing file is a usage error on
+        ``-m`` and leaves settings untouched."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        folder = make_ccdc_folder()
+        usersettings = tmp_path / ".chemsmart" / "usersettings.yaml"
+
+        result = CliRunner().invoke(
+            config, ["ccdc", "-f", str(folder), "-m", str(tmp_path / "x.ini")]
+        )
+        assert result.exit_code == 2
+        assert "'-m' / '--mogul-ini'" in result.output
+        assert not usersettings.exists()
+
+        ini = tmp_path / "mogul.ini"
+        ini.write_text("")
+        result = CliRunner().invoke(
+            config, ["ccdc", "-f", str(folder), "--mogul-ini", str(ini)]
+        )
+        assert result.exit_code == 0, result.output
+        data = YAML().load(usersettings.read_text())
+        assert data["CCDC"]["CCDC_MOGUL_INITIALISATION_FILE"] == str(ini)
+
+    def test_config_ccdc_command_licensing(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """``-l`` sets the licensing configuration; a malformed value is a
+        usage error on ``-l`` and leaves settings untouched."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        folder = make_ccdc_folder()
+        usersettings = tmp_path / ".chemsmart" / "usersettings.yaml"
+
+        result = CliRunner().invoke(
+            config, ["ccdc", "-f", str(folder), "-l", "PRIVATE-EXAMPLE"]
+        )
+        assert result.exit_code == 2
+        assert "'-l' / '--licensing'" in result.output
+        assert "PRIVATE-EXAMPLE" not in result.output
+        assert not usersettings.exists()
+
+        result = CliRunner().invoke(
+            config,
+            ["ccdc", "-f", str(folder), "--licensing", "la-code;ABC-123"],
+        )
+        assert result.exit_code == 0, result.output
+        data = YAML().load(usersettings.read_text())
+        assert (
+            data["CCDC"]["CCDC_LICENSING_CONFIGURATION"] == "la-code;ABC-123"
+        )
 
     def test_chemsmart_template_returns_traversable(self):
         """chemsmart_template should return an importlib.resources Traversable."""
