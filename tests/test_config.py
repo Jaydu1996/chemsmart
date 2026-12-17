@@ -1,5 +1,6 @@
 """Tests for chemsmart.cli.config.Config class."""
 
+import os
 import platform
 import shutil
 import sys
@@ -483,6 +484,118 @@ class TestConfig:
         assert result.exit_code == 2
         assert message in result.output
         assert not (tmp_path / ".chemsmart" / "usersettings.yaml").exists()
+
+    @pytest.mark.parametrize("section", ["", "CCDC:\n", "CCDC: {}\n"])
+    def test_config_ccdc_existing_user(
+        self, user_settings_path, make_ccdc_folder, section
+    ):
+        """An existing settings file can gain CSDHOME without a reinstall."""
+        path = user_settings_path
+        path.write_text(
+            "# my settings\nEMAIL: me@example.org\nPROJECT: 123\n" + section
+        )
+        root = make_ccdc_folder("CSD software")
+        runner = CliRunner()
+        args = ["ccdc", "--folder", str(root)]
+        for _ in range(2):
+            result = runner.invoke(config, args)
+            assert result.exit_code == 0, result.output
+            assert read_yaml_file(path) == {
+                "EMAIL": "me@example.org",
+                "PROJECT": 123,
+                "CCDC": {"CSDHOME": f"{root}/ccdc-software"},
+            }
+            text = path.read_text()
+            assert "# my settings" in text
+            assert text.count("CSDHOME:") == 1
+
+    @pytest.mark.parametrize(
+        "licensing",
+        ["lf-server;http://licence.example.org:8090", "la-code;EXAMPLE"],
+    )
+    def test_config_ccdc_external_paths_survive_folder_change(
+        self, tmp_path, user_settings_path, make_ccdc_folder, licensing
+    ):
+        """Changing the software root keeps separately installed data and API."""
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        path = user_settings_path
+        data = tmp_path / "shared data" / "mogul"
+        data.mkdir(parents=True)
+        path.write_text(f"CCDC:\n  CCDC_MOGUL_DATA: {data}\n")
+        ini = tmp_path / "other env" / "ccdc" / "parameter_files" / "mogul.ini"
+        ini.parent.mkdir(parents=True)
+        ini.touch()
+        root = make_ccdc_folder()
+        runner = CliRunner()
+        result = runner.invoke(
+            config,
+            [
+                "ccdc",
+                "-f",
+                str(root),
+                "--mogul-ini",
+                str(ini),
+                "--licensing",
+                licensing,
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        expected = {
+            "CSDHOME": f"{root}/ccdc-software",
+            "CCDC_MOGUL_DATA": str(data),
+            "CCDC_MOGUL_INITIALISATION_FILE": str(ini.resolve()),
+            "CCDC_LICENSING_CONFIGURATION": licensing,
+        }
+        assert read_yaml_file(path)["CCDC"] == expected
+
+        new_root = make_ccdc_folder("second install", data=False)
+        result = runner.invoke(config, ["ccdc", "--folder", str(new_root)])
+        assert result.exit_code == 0, result.output
+        expected["CSDHOME"] = f"{new_root}/ccdc-software"
+        assert read_yaml_file(path)["CCDC"] == expected
+
+        # Read the saved file through the same entry point used before import.
+        with patch.dict(os.environ):
+            for key in expected:
+                os.environ.pop(key, None)
+            assert configure_csd_environment() == expected
+            assert {key: os.environ[key] for key in expected} == expected
+
+    @pytest.mark.parametrize(
+        "args, option",
+        [
+            ([], "--folder"),
+            (["-m", "mogul.ini", "-l", "la-code;EXAMPLE"], "--folder"),
+            (["-f", "CCDC/ccdc-data"], "--folder"),
+            (["-f", "CCDC", "-m", "missing.ini"], "--mogul-ini"),
+            (
+                ["-f", "CCDC", "-l", "lf-server;http://SERVER-NAME:PORT"],
+                "--licensing",
+            ),
+        ],
+    )
+    def test_config_ccdc_invalid_options_preserve_existing_file(
+        self,
+        tmp_path,
+        monkeypatch,
+        user_settings_path,
+        make_ccdc_folder,
+        args,
+        option,
+    ):
+        """Invalid CLI options must leave an existing user's file untouched."""
+        monkeypatch.chdir(tmp_path)
+        make_ccdc_folder()
+        (tmp_path / "mogul.ini").touch()
+        path = user_settings_path
+        path.write_text("# keep\nCCDC:\n  CSDHOME: /working/ccdc-software\n")
+        original = path.read_bytes()
+
+        result = CliRunner().invoke(config, ["ccdc", *args])
+        assert result.exit_code == 2, result.output
+        assert option in result.output
+        assert path.read_bytes() == original
 
     def test_config_ccdc_command_mogul_ini(
         self, tmp_path, monkeypatch, make_ccdc_folder

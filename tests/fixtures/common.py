@@ -119,6 +119,16 @@ def chemsmart_templates_config(mocker):
 
 
 @pytest.fixture()
+def user_settings_path(tmp_path, monkeypatch):
+    """Point the CLI writer and the settings reader at the same test home."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    directory = tmp_path / ".chemsmart"
+    directory.mkdir()
+    monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(directory))
+    return directory / "usersettings.yaml"
+
+
+@pytest.fixture()
 def make_ccdc_folder(tmp_path):
     """
     Factory for a fake CCDC installation folder under ``tmp_path``.
