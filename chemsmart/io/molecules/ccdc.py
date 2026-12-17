@@ -134,8 +134,9 @@ def configure_csd_environment(envars=None):
     for key, value in env.items():
         if key in os.environ:
             logger.debug(
-                f"Keeping the existing environment variable {key} instead "
-                "of the value from ~/.chemsmart/usersettings.yaml."
+                f"Environment variable {key} is already set to "
+                f"{os.environ[key]}; not overwriting with value "
+                f"{value} from ~/.chemsmart/usersettings.yaml."
             )
         else:
             os.environ[key] = value
