@@ -70,6 +70,15 @@ class TestMultiwfnJobBase:
         with pytest.raises(ValueError, match="unique basenames"):
             MultiwfnCDFTJob(filenames=[str(first), str(second), str(first)])
 
+    def test_binary_checkpoint_name_cannot_collide_with_formatted_input(
+        self, tmp_path
+    ):
+        files = [tmp_path / name for name in ("mol.CHK", "mol.fchk", "ion.fchk")]
+        for path in files:
+            path.touch()
+        with pytest.raises(ValueError, match="mol.fchk.*written more than once"):
+            MultiwfnCDFTJob(filenames=[str(path) for path in files])
+
     def test_base_keystrokes_not_implemented(self, multiwfn_fchk_file):
         job = MultiwfnJob(filenames=[multiwfn_fchk_file])
         with pytest.raises(NotImplementedError):
@@ -106,6 +115,14 @@ class TestMultiwfnCDFTJob:
             "mol_Nm1.fchk",
         ]
         assert keystrokes[5:] == ["0", "q"]
+
+    def test_keystrokes_use_converted_names_for_binary_checkpoints(self, tmp_path):
+        files = [tmp_path / name for name in ("N.chk", "Np1.fchk", "Nm1.CHK")]
+        for path in files:
+            path.touch()
+        job = MultiwfnCDFTJob(filenames=[str(path) for path in files])
+        assert job.primary_wavefunction_file == "N.fchk"
+        assert job.keystroke_inputs()[2:5] == ["N.fchk", "Np1.fchk", "Nm1.fchk"]
 
 
 class TestMultiwfnALIEJob:

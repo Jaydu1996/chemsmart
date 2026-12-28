@@ -15,6 +15,10 @@ import re
 import pandas as pd
 
 from chemsmart.io.multiwfn.base import MultiwfnOutputFile
+from chemsmart.io.multiwfn.cdft import (
+    GLOBAL_DESCRIPTOR_COLUMNS,
+    load_global_descriptors_for_label,
+)
 from chemsmart.utils.repattern import (
     multiwfn_alie_maxima_header_pattern,
     multiwfn_alie_minimum_row_pattern,
@@ -22,6 +26,74 @@ from chemsmart.utils.repattern import (
 )
 
 logger = logging.getLogger(__name__)
+
+LOCAL_ALIE_COLUMNS = [
+    "molecule",
+    "minimum_id",
+    "ALIE_kcalmol",
+    "nearest_atom",
+    "nearest_element",
+    "dist_to_atom_Ang",
+]
+
+CONSOLIDATED_ALIE_COLUMNS = [*LOCAL_ALIE_COLUMNS, *GLOBAL_DESCRIPTOR_COLUMNS]
+
+
+def write_consolidated_alie_csv(jobs, filepath, cdft_dir=None):
+    """
+    Write one consolidated ALIE (kcal/mol), mapping-atom, and global CDFT table.
+
+    Args:
+        jobs: MultiwfnALIEJob instances (or objects with ``label`` and
+            ``output`` attributes) whose completed outputs are collected.
+        filepath: Destination CSV path.
+        cdft_dir: Directory containing CDFT results used to look up the six
+            global descriptors by job label. Defaults to the current
+            working directory; missing values are left blank.
+
+    Returns:
+        str: The written CSV path.
+    """
+    cdft_dir = cdft_dir or os.getcwd()
+    frames = []
+    for job in jobs:
+        output = job.output
+        if output is None or not output.normal_termination:
+            logger.warning(
+                f"Skipping job {job.label}: no complete ALIE output for "
+                "consolidation."
+            )
+            continue
+        frame = output.minima[LOCAL_ALIE_COLUMNS[1:]].copy()
+        frame.insert(0, "molecule", job.label)
+        frames.append(frame)
+
+    consolidated = (
+        pd.concat(frames, ignore_index=True)
+        if frames
+        else pd.DataFrame(columns=LOCAL_ALIE_COLUMNS)
+    )
+    consolidated = consolidated[LOCAL_ALIE_COLUMNS]
+    global_cache = {}
+
+    def _globals(molecule):
+        if molecule not in global_cache:
+            global_cache[molecule] = load_global_descriptors_for_label(
+                cdft_dir, molecule
+            )
+        return global_cache[molecule]
+
+    global_rows = pd.DataFrame(
+        [_globals(molecule) for molecule in consolidated["molecule"]],
+        columns=GLOBAL_DESCRIPTOR_COLUMNS,
+    )
+    consolidated = pd.concat(
+        [consolidated.reset_index(drop=True), global_rows], axis=1
+    )[CONSOLIDATED_ALIE_COLUMNS]
+    os.makedirs(os.path.dirname(os.path.abspath(filepath)), exist_ok=True)
+    consolidated.to_csv(filepath, index=False)
+    logger.info(f"Wrote consolidated Multiwfn ALIE table to {filepath}")
+    return filepath
 
 
 class MultiwfnALIEOutputFile(MultiwfnOutputFile):

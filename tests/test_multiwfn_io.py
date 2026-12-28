@@ -1,11 +1,17 @@
 """Tests for Multiwfn output parsers."""
 
 import re
+from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 from ase.units import Bohr
 
-from chemsmart.io.multiwfn.alie import MultiwfnALIEOutputFile
+from chemsmart.io.multiwfn.alie import (
+    CONSOLIDATED_ALIE_COLUMNS,
+    MultiwfnALIEOutputFile,
+    write_consolidated_alie_csv,
+)
 from chemsmart.io.multiwfn.cdft import MultiwfnCDFTOutputFile
 from chemsmart.io.multiwfn.fchk import parse_fchk_atoms
 from chemsmart.io.multiwfn.pipop import MultiwfnPiPopOutputFile
@@ -170,6 +176,106 @@ class TestMultiwfnALIEOutputFile:
         assert written[0].endswith("mol_ALIE_minima.csv")
 
 
+class TestWriteConsolidatedALIE:
+    def test_combines_kcalmol_mapped_atoms_and_global_cdft(
+        self,
+        sample_alie_output_file,
+        sample_cdft_output_file,
+        multiwfn_fchk_file,
+        tmp_path,
+    ):
+        import shutil
+
+        from chemsmart.io.multiwfn.fchk import parse_fchk_atoms
+
+        cdft_dir = tmp_path / "cdft"
+        (cdft_dir / "mol_a").mkdir(parents=True)
+        shutil.copy(sample_cdft_output_file, cdft_dir / "mol_a" / "CDFT.txt")
+        (cdft_dir / "mol_b").mkdir(parents=True)
+        MultiwfnCDFTOutputFile(filename=sample_cdft_output_file).write_csvs(
+            folder=str(cdft_dir / "mol_b"), label="mol_b"
+        )
+
+        atoms = parse_fchk_atoms(multiwfn_fchk_file)
+        jobs = [
+            SimpleNamespace(
+                label=label,
+                output=MultiwfnALIEOutputFile(
+                    filename=sample_alie_output_file, atoms=atoms
+                ),
+            )
+            for label in ("mol_a", "mol_b")
+        ]
+        filepath = tmp_path / "out" / "ALIE_consolidated.csv"
+        written = write_consolidated_alie_csv(
+            jobs, str(filepath), cdft_dir=str(cdft_dir)
+        )
+        assert written == str(filepath)
+        table = pd.read_csv(written)
+        assert list(table.columns) == CONSOLIDATED_ALIE_COLUMNS
+        assert len(table) == 6
+        assert table["molecule"].tolist() == ["mol_a"] * 3 + ["mol_b"] * 3
+        assert table["ALIE_kcalmol"].iloc[0] == pytest.approx(313.400460)
+        assert table["nearest_atom"].notna().all()
+        assert set(table["nearest_element"]).issubset({"C", "H"})
+        for column in (
+            "IP_eV",
+            "EA_eV",
+            "hardness_eV",
+            "softness_eV^-1",
+            "electrophilicity_eV",
+            "nucleophilicity_eV",
+        ):
+            assert table[column].notna().all()
+        assert table["IP_eV"].iloc[0] == pytest.approx(6.4620)
+        assert table["nucleophilicity_eV"].iloc[0] == pytest.approx(1.4071)
+
+    def test_missing_global_cdft_left_blank(
+        self, sample_alie_output_file, tmp_path
+    ):
+        jobs = [
+            SimpleNamespace(
+                label="mol_a",
+                output=MultiwfnALIEOutputFile(
+                    filename=sample_alie_output_file
+                ),
+            )
+        ]
+        filepath = tmp_path / "consolidated.csv"
+        write_consolidated_alie_csv(
+            jobs, str(filepath), cdft_dir=str(tmp_path)
+        )
+        table = pd.read_csv(filepath)
+        assert table["IP_eV"].isna().all()
+        assert table["nucleophilicity_eV"].isna().all()
+
+    def test_skips_jobs_without_complete_output(
+        self, sample_alie_output_file, tmp_path
+    ):
+        incomplete_path = tmp_path / "truncated.out"
+        incomplete_path.write_text(" The number of surface minima: 2\n")
+        jobs = [
+            SimpleNamespace(
+                label="good",
+                output=MultiwfnALIEOutputFile(
+                    filename=sample_alie_output_file
+                ),
+            ),
+            SimpleNamespace(
+                label="bad",
+                output=MultiwfnALIEOutputFile(filename=str(incomplete_path)),
+            ),
+            SimpleNamespace(label="missing", output=None),
+        ]
+        filepath = tmp_path / "consolidated.csv"
+        write_consolidated_alie_csv(
+            jobs, str(filepath), cdft_dir=str(tmp_path)
+        )
+        table = pd.read_csv(filepath)
+        assert table["molecule"].tolist() == ["good"] * 3
+        assert len(table) == 3
+
+
 class TestMultiwfnPiPopOutputFile:
     def test_pi_population(self, sample_pipop_output_file):
         parser = MultiwfnPiPopOutputFile(filename=sample_pipop_output_file)
@@ -186,6 +292,27 @@ class TestMultiwfnPiPopOutputFile:
         parser = MultiwfnPiPopOutputFile(filename=sample_pipop_output_file)
         assert parser.num_pi_orbitals == 11
         assert parser.num_pi_electrons == pytest.approx(22.0)
+
+    def test_open_shell_population_adds_alpha_and_beta(self, tmp_path):
+        path = tmp_path / "open-shell.out"
+        path.write_text(
+            " Total number of pi orbitals: 1\n"
+            " Total number of electrons in pi orbitals: 1.000000\n"
+            " Population of atoms:\n"
+            "     Atom      Alpha pop.   Beta pop.    Spin pop.     Atomic charge\n"
+            "     1(C )      0.90000      0.15000      0.75000         4.95000\n"
+            "     2(Cl)     -0.01000     -0.04000      0.03000        17.05000\n"
+            " Total net charge:22.00000000      Total spin electrons: 1.00000000\n"
+            "     3(C )      0.10000      0.10000      0.00000         5.80000\n"
+        )
+        parser = MultiwfnPiPopOutputFile(filename=str(path))
+        population = parser.pi_population
+        assert parser.normal_termination
+        assert population["atom"].tolist() == [1, 2]
+        assert population["element"].tolist() == ["C", "Cl"]
+        assert population["pi_population"].tolist() == pytest.approx(
+            [1.05, -0.05]
+        )
 
     def test_normal_termination(self, sample_pipop_output_file):
         parser = MultiwfnPiPopOutputFile(filename=sample_pipop_output_file)

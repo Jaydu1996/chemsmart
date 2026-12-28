@@ -62,7 +62,10 @@ class Config:
 
     @property
     def chemsmart_dest(self):
-        """Destination path for the user's ``.chemsmart`` configuration."""
+        """Destination for the active CHEMSMART configuration."""
+        configured_dir = os.environ.get("CHEMSMART_CONFIG_DIR")
+        if configured_dir is not None:
+            return Path(configured_dir).expanduser()
         return Path.home() / ".chemsmart"
 
     @property
@@ -747,7 +750,7 @@ def multiwfn(ctx, folder):
     http://sobereva.com/multiwfn (available for Windows, Linux, macOS),
     then point CHEMSMART to your installation folder.
 
-    Replaces '~/bin/Multiwfn' with the specified folder in YAML files.
+    Sets the Multiwfn executable folder in the active server YAML files.
 
     Examples:
         chemsmart config multiwfn --folder <MULTIWFNFOLDER>
@@ -757,7 +760,7 @@ def multiwfn(ctx, folder):
     if not os.path.isdir(folder):
         raise click.BadParameter(f"Multiwfn folder not found: {folder}")
     logger.info(f"Configuring Multiwfn with folder: {folder}")
-    update_yaml_files(cfg.chemsmart_server, "~/bin/Multiwfn", folder)
+    set_program_exefolder(cfg.chemsmart_server, "MULTIWFN", folder)
 
 
 @config.command()

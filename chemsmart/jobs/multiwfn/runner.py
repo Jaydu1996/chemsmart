@@ -14,12 +14,13 @@ import subprocess
 from contextlib import suppress
 from functools import lru_cache
 from glob import glob
-from shutil import SameFileError, copy
+from shutil import SameFileError, copy, which
+from tempfile import TemporaryDirectory
 
 from chemsmart.jobs.job import JobFailedError
 from chemsmart.jobs.multiwfn.writer import MultiwfnInputWriter
 from chemsmart.jobs.runner import JobRunner
-from chemsmart.settings.executable import MultiwfnExecutable
+from chemsmart.settings.executable import GaussianExecutable, MultiwfnExecutable
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,7 @@ class MultiwfnJobRunner(JobRunner):
         os.makedirs(job.folder, exist_ok=True)
         job.backup()
         self._assign_variables(job)
-        self._copy_wavefunction_files(job)
+        self._stage_wavefunction_files(job)
 
     def _assign_variables(self, job):
         self.job_outputfile = os.path.abspath(job.outputfile)
@@ -105,15 +106,70 @@ class MultiwfnJobRunner(JobRunner):
         self.running_directory = job.folder
         self.job_inputfile = os.path.abspath(job.inputfile)
 
-    def _copy_wavefunction_files(self, job):
-        """Copy input wavefunction files into the running directory."""
-        for filename in job.filenames:
+    def _stage_wavefunction_files(self, job):
+        """Prepare formatted wavefunctions in the running directory."""
+        for filename, runtime_name in zip(job.filenames, job.wavefunction_files):
+            if filename.lower().endswith(".chk"):
+                if not self.fake:
+                    self._format_checkpoint(job, filename, runtime_name)
+                continue
             with suppress(SameFileError):
                 logger.info(
                     f"Copying wavefunction file {filename} to "
                     f"{self.running_directory}"
                 )
                 copy(filename, self.running_directory)
+
+    def _format_checkpoint(self, job, filename, runtime_name):
+        env = self._update_os_environ(job)
+        formchk = which("formchk", path=env.get("PATH"))
+        if formchk is None:
+            with suppress(FileNotFoundError, KeyError, ValueError):
+                gaussian = GaussianExecutable.from_servername(self.servername)
+                if gaussian.executable_folder:
+                    formchk = which("formchk", path=gaussian.executable_folder)
+        if formchk is None:
+            raise JobFailedError(
+                f"Cannot read {filename}: Gaussian formchk was not found. "
+                "Add it to PATH or configure GAUSSIAN.EXEFOLDER."
+            )
+
+        logger.info(
+            "Converting Gaussian checkpoint %s to %s", filename, runtime_name
+        )
+        run_directory = os.path.abspath(self.running_directory)
+        destination = os.path.join(run_directory, runtime_name)
+        with TemporaryDirectory(dir=run_directory) as temporary:
+            output = os.path.join(temporary, runtime_name)
+            try:
+                result = subprocess.run(
+                    [
+                        os.path.abspath(formchk),
+                        os.path.abspath(filename),
+                        output,
+                    ],
+                    cwd=temporary,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                )
+                if (
+                    result.returncode
+                    or not os.path.isfile(output)
+                    or os.path.getsize(output) == 0
+                ):
+                    detail = result.stderr.strip() or result.stdout.strip()
+                    raise JobFailedError(
+                        f"formchk failed for {filename} (exit {result.returncode}): "
+                        f"{detail or 'no formatted checkpoint was written'}."
+                    )
+                os.replace(output, destination)
+            except OSError as error:
+                raise JobFailedError(
+                    f"formchk failed for {filename}: {error}"
+                ) from error
 
     def _num_threads(self, job):
         if job.settings.num_threads is not None:

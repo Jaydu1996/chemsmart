@@ -1,6 +1,8 @@
 """Tests for Multiwfn job runners (fake execution mode)."""
 
 import os
+from pathlib import Path
+from subprocess import CompletedProcess
 
 import pytest
 
@@ -16,6 +18,7 @@ from chemsmart.jobs.multiwfn.runner import (
 )
 from chemsmart.jobs.multiwfn.settings import MultiwfnJobSettings
 from chemsmart.jobs.multiwfn.writer import MultiwfnInputWriter
+from chemsmart.settings.executable import MultiwfnExecutable
 
 
 class TestMultiwfnJobRunnerRegistry:
@@ -205,6 +208,73 @@ class TestFakeMultiwfnJobRunner:
             assert f.read() == "old CDFT"
         assert os.path.exists(os.path.join(backup, "cdft.out"))
         assert os.path.exists(os.path.join(backup, "cdft_global_CDFT.csv"))
+
+
+class TestMultiwfnCheckpointConversion:
+    @pytest.mark.parametrize("scratch", [False, True])
+    def test_alie_stages_formatted_checkpoint_and_reads_atoms(
+        self, multiwfn_fchk_file, multiwfn_server, tmp_path, monkeypatch, scratch
+    ):
+        monkeypatch.chdir(tmp_path)
+        source = tmp_path / "sample with spaces.CHK"
+        source.write_bytes(b"binary checkpoint")
+        monkeypatch.setattr(
+            MultiwfnJobRunner, "executable", MultiwfnExecutable()
+        )
+        converter = str(tmp_path / "formchk")
+        monkeypatch.setattr(
+            "chemsmart.jobs.multiwfn.runner.which", lambda *a, **k: converter
+        )
+
+        def convert(command, **kwargs):
+            assert command[:2] == [converter, str(source)]
+            Path(command[2]).write_bytes(Path(multiwfn_fchk_file).read_bytes())
+            return CompletedProcess(command, 0, "", "")
+
+        monkeypatch.setattr(
+            "chemsmart.jobs.multiwfn.runner.subprocess.run", convert
+        )
+        runner = MultiwfnJobRunner(
+            server=multiwfn_server, scratch=scratch, scratch_dir=str(tmp_path)
+        )
+        job = MultiwfnALIEJob(filenames=[str(source)], label="alie")
+        runner._prerun(job)
+        runner._write_input(job)
+        assert runner._get_command(job)[1] == "sample with spaces.fchk"
+        assert source.read_bytes() == b"binary checkpoint"
+        assert not source.with_suffix(".fchk").exists()
+        with open(job.outputfile, "w") as stream:
+            stream.write(
+                " The number of surface minima: 0\n"
+                " The number of surface maxima: 1\n"
+            )
+        runner._postrun(job)
+        assert job.output.atoms[0]["element"] == "C"
+
+    def test_formchk_failure_does_not_reuse_stale_output(
+        self, multiwfn_server, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        checkpoint = tmp_path / "mol.chk"
+        checkpoint.touch()
+        job = MultiwfnALIEJob(filenames=[str(checkpoint)])
+        formatted = Path(job.folder) / "mol.fchk"
+        formatted.parent.mkdir()
+        formatted.write_text("prior run")
+        monkeypatch.setattr(
+            MultiwfnJobRunner, "executable", MultiwfnExecutable()
+        )
+        monkeypatch.setattr(
+            "chemsmart.jobs.multiwfn.runner.which", lambda *a, **k: "formchk"
+        )
+        monkeypatch.setattr(
+            "chemsmart.jobs.multiwfn.runner.subprocess.run",
+            lambda command, **kwargs: CompletedProcess(command, 0, "", ""),
+        )
+        runner = MultiwfnJobRunner(server=multiwfn_server)
+        with pytest.raises(JobFailedError, match="no formatted checkpoint"):
+            runner._prerun(job)
+        assert formatted.read_text() == "prior run"
 
 
 class TestMultiwfnInputWriter:

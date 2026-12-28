@@ -115,6 +115,93 @@ class TestMultiwfnALIECLI:
         # one job per wavefunction file in the batch directory
         assert mock_job_cls.call_count == 3
 
+    def test_consolidated_output_only_in_batch_mode(
+        self, multiwfn_fchk_file, tmp_path
+    ):
+        target = str(tmp_path / "combined.csv")
+        result = CliRunner().invoke(
+            multiwfn,
+            [
+                "-f",
+                multiwfn_fchk_file,
+                "alie",
+                "--consolidated-output",
+                target,
+            ],
+            obj={},
+            standalone_mode=False,
+        )
+        assert result.exit_code != 0
+        assert isinstance(result.exception, Exception)
+
+    def test_batch_jobs_carry_consolidated_output(
+        self, wavefunction_batch_directory, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        target = str(tmp_path / "combined.csv")
+        result = CliRunner().invoke(
+            multiwfn,
+            [
+                "-d",
+                wavefunction_batch_directory,
+                "alie",
+                "-o",
+                target,
+            ],
+            obj={},
+            standalone_mode=False,
+        )
+        assert result.exit_code == 0, result.output
+        jobs = result.return_value
+        assert len(jobs) == 3
+        assert all(job.consolidated_output == target for job in jobs)
+
+    def test_cdft_dir_validation_and_propagation(
+        self, wavefunction_batch_directory, multiwfn_fchk_file, tmp_path
+    ):
+        single = CliRunner().invoke(
+            multiwfn,
+            [
+                "-f",
+                multiwfn_fchk_file,
+                "alie",
+                "--cdft-dir",
+                str(tmp_path),
+            ],
+            obj={},
+            standalone_mode=False,
+        )
+        assert single.exit_code != 0
+
+        missing = CliRunner().invoke(
+            multiwfn,
+            [
+                "-d",
+                wavefunction_batch_directory,
+                "alie",
+                "--cdft-dir",
+                str(tmp_path / "does_not_exist"),
+            ],
+            obj={},
+            standalone_mode=False,
+        )
+        assert missing.exit_code != 0
+
+        batch = CliRunner().invoke(
+            multiwfn,
+            [
+                "-d",
+                wavefunction_batch_directory,
+                "alie",
+                "--cdft-dir",
+                str(tmp_path),
+            ],
+            obj={},
+            standalone_mode=False,
+        )
+        assert batch.exit_code == 0, batch.output
+        assert all(job.cdft_dir == str(tmp_path) for job in batch.return_value)
+
 
 class TestMultiwfnPiPopCLI:
     def test_single_file_job(self, multiwfn_fchk_file):

@@ -18,6 +18,7 @@ from chemsmart.utils.repattern import (
     multiwfn_pipop_num_electrons_pattern,
     multiwfn_pipop_num_orbitals_pattern,
     multiwfn_pipop_population_row_pattern,
+    multiwfn_pipop_spin_population_row_pattern,
     multiwfn_pipop_total_net_charge_pattern,
 )
 
@@ -34,16 +35,32 @@ class MultiwfnPiPopOutputFile(MultiwfnOutputFile):
         population_row_pattern = re.compile(
             multiwfn_pipop_population_row_pattern
         )
+        spin_row_pattern = re.compile(multiwfn_pipop_spin_population_row_pattern)
+        spin_header = "Atom Alpha pop. Beta pop. Spin pop. Atomic charge"
+        in_spin_table = False
         for line in self.contents:
-            match = population_row_pattern.search(line)
-            if match:
-                rows.append(
-                    {
-                        "atom": int(match.group(1)),
-                        "element": match.group(2),
-                        "pi_population": float(match.group(3)),
-                    }
-                )
+            if " ".join(line.split()) == spin_header:
+                in_spin_table = True
+                continue
+            if in_spin_table and "Total net charge:" in line:
+                in_spin_table = False
+                continue
+            if in_spin_table:
+                match = spin_row_pattern.fullmatch(line)
+            else:
+                match = population_row_pattern.search(line)
+            if match is None:
+                continue
+            population = float(match.group(3))
+            if in_spin_table:
+                population += float(match.group(4))
+            rows.append(
+                {
+                    "atom": int(match.group(1)),
+                    "element": match.group(2),
+                    "pi_population": population,
+                }
+            )
         return pd.DataFrame(rows, columns=["atom", "element", "pi_population"])
 
     @property

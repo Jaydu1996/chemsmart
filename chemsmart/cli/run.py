@@ -7,7 +7,9 @@ import click
 from chemsmart.cli.jobrunner import click_jobrunner_options
 from chemsmart.cli.logger import logger_options
 from chemsmart.cli.subcommands import subcommands
+from chemsmart.io.multiwfn.alie import write_consolidated_alie_csv
 from chemsmart.jobs.job import Job, JobFailedError
+from chemsmart.jobs.multiwfn.job import MultiwfnALIEJob
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.utils.logger import create_logger
 
@@ -132,11 +134,24 @@ def process_pipeline(ctx, *args, **kwargs):
         logger.info(f"Running {len(job)} jobs locally")
         # One failed structure must not abandon the rest of the batch.
         failures = []
+        succeeded = []
         for single_job in job:
             try:
                 _run_single_job(single_job, jobrunner)
+                succeeded.append(single_job)
             except JobFailedError as e:
                 failures.append(str(e))
+        alie_jobs = [j for j in succeeded if isinstance(j, MultiwfnALIEJob)]
+        if alie_jobs:
+            output_path = (
+                getattr(alie_jobs[0], "consolidated_output", None)
+                or "ALIE_consolidated.csv"
+            )
+            write_consolidated_alie_csv(
+                alie_jobs,
+                output_path,
+                cdft_dir=getattr(alie_jobs[0], "cdft_dir", None),
+            )
         if failures:
             raise click.ClickException(
                 f"{len(failures)} of {len(job)} jobs failed:\n"

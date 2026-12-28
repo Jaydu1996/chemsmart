@@ -1,6 +1,7 @@
 import logging
 import os.path
 import platform
+import shutil
 import sys
 from typing import Optional
 
@@ -491,9 +492,16 @@ class MultiwfnExecutable(Executable):
             set (Multiwfn.exe on Windows, Multiwfn on Linux/macOS),
             otherwise the bare executable name for PATH resolution.
         """
-        executable_name = (
-            "Multiwfn.exe" if platform.system() == "Windows" else "Multiwfn"
-        )
+        system = platform.system()
+        executable_name = "Multiwfn.exe" if system == "Windows" else "Multiwfn"
         if self.executable_folder is not None:
-            return os.path.join(self.executable_folder, executable_name)
+            executable = os.path.join(self.executable_folder, executable_name)
+            if system == "Linux" and not os.path.isfile(executable):
+                no_gui = os.path.join(self.executable_folder, "Multiwfn_noGUI")
+                if os.path.isfile(no_gui):
+                    return no_gui
+            return executable
+        if system == "Linux" and not shutil.which(executable_name):
+            if shutil.which("Multiwfn_noGUI"):
+                return "Multiwfn_noGUI"
         return executable_name

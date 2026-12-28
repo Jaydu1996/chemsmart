@@ -25,6 +25,53 @@ from chemsmart.utils.repattern import (
 
 logger = logging.getLogger(__name__)
 
+GLOBAL_DESCRIPTOR_COLUMNS = [
+    "IP_eV",
+    "EA_eV",
+    "hardness_eV",
+    "softness_eV^-1",
+    "electrophilicity_eV",
+    "nucleophilicity_eV",
+]
+
+
+def load_global_descriptors_for_label(cdft_dir, label):
+    """
+    Return the six global CDFT descriptors for one molecule label.
+
+    Looks up ``<cdft_dir>/<label>/CDFT.txt``,
+    ``<cdft_dir>/<label>/<label>_global_CDFT.csv``, and
+    ``<cdft_dir>/<label>_global_CDFT.csv`` in that order. Missing values
+    are returned as NaN.
+    """
+    folder = os.path.join(cdft_dir, label)
+    candidates = [
+        os.path.join(folder, "CDFT.txt"),
+        os.path.join(folder, f"{label}_global_CDFT.csv"),
+        os.path.join(cdft_dir, f"{label}_global_CDFT.csv"),
+    ]
+    for path in candidates:
+        if not os.path.isfile(path):
+            continue
+        if path.endswith(".txt"):
+            parameters = MultiwfnCDFTOutputFile(
+                filename=path
+            ).global_parameters
+        else:
+            table = pd.read_csv(path)
+            parameters = table.iloc[0].to_dict() if not table.empty else {}
+        values = {
+            key: parameters.get(key) for key in GLOBAL_DESCRIPTOR_COLUMNS
+        }
+        if any(
+            value is not None and pd.notna(value) for value in values.values()
+        ):
+            return values
+        logger.warning(
+            f"Global CDFT values missing in {path}; trying next source."
+        )
+    return {key: float("nan") for key in GLOBAL_DESCRIPTOR_COLUMNS}
+
 
 def _parse_atom_table(lines, header_pattern, num_values):
     """

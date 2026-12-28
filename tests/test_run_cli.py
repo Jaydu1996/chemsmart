@@ -5,6 +5,7 @@ single Job, a list of Jobs, or None) to local execution.
 """
 
 import importlib
+import os
 from unittest.mock import patch
 
 import pytest
@@ -94,3 +95,76 @@ class TestSetStartMethodModuleLevel:
             # restore the real platform for any subsequent tests/modules
             # that rely on chemsmart.cli.run reflecting the actual OS
             importlib.reload(run_module)
+
+
+class TestMultiwfnALIEConsolidationPipeline:
+    def test_batch_writes_default_consolidated_csv(
+        self,
+        run_ctx,
+        multiwfn_fchk_file,
+        sample_alie_output_file,
+        sample_cdft_output_file,
+        tmp_path,
+        monkeypatch,
+    ):
+        import shutil
+
+        import pandas as pd
+
+        from chemsmart.jobs.multiwfn.job import MultiwfnALIEJob
+
+        monkeypatch.chdir(tmp_path)
+        jobs = [
+            MultiwfnALIEJob(
+                filenames=[multiwfn_fchk_file], label=name, jobrunner=None
+            )
+            for name in ("mol1", "mol2")
+        ]
+        for job in jobs:
+            job.consolidated_output = None
+
+        def fake_run_single_job(job, jobrunner):
+            os.makedirs(job.folder, exist_ok=True)
+            shutil.copy(sample_alie_output_file, job.outputfile)
+            if job.label == "mol1":
+                shutil.copy(
+                    sample_cdft_output_file,
+                    os.path.join(job.folder, "CDFT.txt"),
+                )
+
+        monkeypatch.setattr(run_module, "_run_single_job", fake_run_single_job)
+        process_pipeline.__wrapped__(run_ctx, jobs)
+
+        consolidated = tmp_path / "ALIE_consolidated.csv"
+        assert consolidated.is_file()
+        table = pd.read_csv(consolidated)
+        assert len(table) == 6
+        assert table["molecule"].tolist() == ["mol1"] * 3 + ["mol2"] * 3
+        assert table["ALIE_kcalmol"].iloc[0] == pytest.approx(313.400460)
+        assert table["IP_eV"].iloc[:3].tolist() == pytest.approx([6.4620] * 3)
+        assert table["IP_eV"].iloc[3:].isna().all()
+
+    def test_single_alie_job_does_not_write_consolidated_csv(
+        self,
+        run_ctx,
+        multiwfn_fchk_file,
+        sample_alie_output_file,
+        tmp_path,
+        monkeypatch,
+    ):
+        import shutil
+
+        from chemsmart.jobs.multiwfn.job import MultiwfnALIEJob
+
+        monkeypatch.chdir(tmp_path)
+        job = MultiwfnALIEJob(
+            filenames=[multiwfn_fchk_file], label="mol1", jobrunner=None
+        )
+
+        def fake_run_single_job(single_job, jobrunner):
+            os.makedirs(single_job.folder, exist_ok=True)
+            shutil.copy(sample_alie_output_file, single_job.outputfile)
+
+        monkeypatch.setattr(run_module, "_run_single_job", fake_run_single_job)
+        process_pipeline.__wrapped__(run_ctx, job)
+        assert not (tmp_path / "ALIE_consolidated.csv").exists()

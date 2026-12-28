@@ -23,8 +23,9 @@ Set ``MULTIWFN.EXEFOLDER`` to the directory containing the Multiwfn executable i
        SCRIPTS: null
        ENVARS: null
 
-Alternatively, run ``chemsmart config multiwfn --folder /path/to/Multiwfn``. Set ``EXEFOLDER`` to ``null`` or omit it to
-resolve ``Multiwfn`` from ``PATH``. CHEMSMART supplies ``-silent`` and the requested thread count through ``-nt``, writes
+Alternatively, run ``chemsmart config multiwfn --folder /path/to/Multiwfn``. Set ``CHEMSMART_CONFIG_DIR`` to use a separate
+configuration directory. On Linux, CHEMSMART also recognizes the official ``Multiwfn_noGUI`` binary. Set ``EXEFOLDER`` to
+``null`` or omit it to resolve Multiwfn from ``PATH``. CHEMSMART supplies ``-silent`` and the requested thread count through ``-nt``, writes
 a matching ``settings.ini``, and sets ``Multiwfnpath`` when an installation folder is configured.
 
 Use ``-nt/--num-threads`` before the analysis subcommand to override the server's core count:
@@ -37,10 +38,20 @@ Use ``-nt/--num-threads`` before the analysis subcommand to override the server'
  Input and Execution
 *********************
 
-Accepted wavefunction extensions are ``.fchk``, ``.fch``, ``.wfn``, ``.wfx``, ``.molden``, ``.gms``, and ``.mwfn``.
+Accepted wavefunction extensions are ``.chk``, ``.fchk``, ``.fch``, ``.wfn``, ``.wfx``, ``.molden``, ``.gms``, and ``.mwfn``.
 An analysis may require basis-function or orbital information that is absent from some formats; follow the corresponding
-Multiwfn manual requirements. Wavefunction files supplied to one job must have distinct basenames because they are
-staged in one run directory.
+Multiwfn manual requirements. Wavefunction files supplied to one job must have distinct basenames after conversion because
+they are staged in one run directory.
+
+For Gaussian binary checkpoints, CHEMSMART uses ``formchk`` from ``PATH`` or the server's ``GAUSSIAN.EXEFOLDER`` to
+write a ``.fchk`` in the job directory. ALIE uses the converted file for nearest-atom assignment. For directory mode, use
+``-t chk`` to select binary checkpoints.
+
+.. code:: bash
+
+   chemsmart run multiwfn -f molecule.chk alie
+   chemsmart run multiwfn -d ./checkpoints -t chk pipop
+   chemsmart run multiwfn -f mol_N.chk -f mol_Np1.chk -f mol_Nm1.chk cdft
 
 Local execution uses ``chemsmart run`` and cluster submission uses ``chemsmart sub``:
 
@@ -116,6 +127,16 @@ minima:
 ``<label>_ALIE_minima.csv`` contains ALIE in atomic units, eV, and kcal/mol, minimum coordinates in Angstrom, and the
 nearest atom and distance when coordinates can be read from an fchk/fch input. A valid result with zero minima produces
 an empty table with the same columns. Lower ALIE values identify sites more susceptible to electrophilic attack.
+
+In directory mode (``-d``), local execution with ``chemsmart run`` also writes a consolidated table ``ALIE_consolidated.csv``
+in the current working directory after all jobs finish. Pass ``-o/--consolidated-output`` after ``alie`` to choose another
+path (``--consolidated-output`` is only valid with ``-d``). Each row holds one surface minimum: ``molecule`` (job label),
+``minimum_id``, ``ALIE_kcalmol``, ``nearest_atom``, ``nearest_element``, and ``dist_to_atom_Ang``, followed by the six global
+CDFT descriptors ``IP_eV``, ``EA_eV``, ``hardness_eV``, ``softness_eV^-1``, ``electrophilicity_eV``, and ``nucleophilicity_eV``.
+The global values are looked up per molecule label in ``<cdft-dir>/<label>/CDFT.txt``,
+``<cdft-dir>/<label>/<label>_global_CDFT.csv``, or ``<cdft-dir>/<label>_global_CDFT.csv``; ``--cdft-dir`` defaults to the
+current working directory. Molecules without CDFT results get blank global values. Jobs whose ALIE output is incomplete
+are skipped when building this table.
 
 ***************
  Pi Population

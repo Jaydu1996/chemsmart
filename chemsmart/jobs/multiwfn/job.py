@@ -37,6 +37,7 @@ class MultiwfnJob(Job):
     OUTPUT_CLASS = None
 
     WAVEFUNCTION_EXTENSIONS = (
+        ".chk",
         ".fchk",
         ".fch",
         ".wfn",
@@ -118,14 +119,21 @@ class MultiwfnJob(Job):
                     f"Supported formats are "
                     f"{', '.join(self.WAVEFUNCTION_EXTENSIONS)}"
                 )
-            runtime_name = os.path.normcase(os.path.basename(filename))
+            runtime_file = self._runtime_wavefunction_name(filename)
+            runtime_name = os.path.normcase(runtime_file)
             if runtime_name in runtime_names:
                 raise ValueError(
                     "Wavefunction files in one Multiwfn job must have unique "
-                    f"basenames; {os.path.basename(filename)!r} occurs more "
-                    "than once and would be overwritten in the run directory."
+                    f"basenames after checkpoint conversion; {runtime_file!r} "
+                    "would be written more than once in the run directory."
                 )
             runtime_names.add(runtime_name)
+
+    @staticmethod
+    def _runtime_wavefunction_name(filename):
+        basename = os.path.basename(filename)
+        stem, extension = os.path.splitext(basename)
+        return f"{stem}.fchk" if extension.lower() == ".chk" else basename
 
     @classmethod
     def settings_class(cls) -> Type[MultiwfnJobSettings]:
@@ -168,7 +176,7 @@ class MultiwfnJob(Job):
     @property
     def wavefunction_files(self):
         """Wavefunction file names as used inside the running directory."""
-        return [os.path.basename(f) for f in self.filenames]
+        return [self._runtime_wavefunction_name(f) for f in self.filenames]
 
     @property
     def primary_wavefunction_file(self):
@@ -269,6 +277,12 @@ class MultiwfnALIEJob(MultiwfnJob):
     def _output_kwargs(self):
         atoms = None
         wavefunction_file = self.filenames[0]
+        if wavefunction_file.lower().endswith(".chk"):
+            wavefunction_file = os.path.join(
+                self.folder, self.primary_wavefunction_file
+            )
+            if not os.path.isfile(wavefunction_file):
+                return {"atoms": None}
         if wavefunction_file.lower().endswith((".fchk", ".fch")):
             try:
                 atoms = parse_fchk_atoms(wavefunction_file)

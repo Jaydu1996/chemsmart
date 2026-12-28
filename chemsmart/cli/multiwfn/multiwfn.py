@@ -39,7 +39,8 @@ def click_multiwfn_folder_options(f):
         "-t",
         "--filetype",
         default=None,
-        help="Wavefunction extension for batch jobs; defaults to fchk.",
+        help="Wavefunction extension for batch jobs; defaults to fchk. "
+        "Use chk for Gaussian binary checkpoints.",
     )
     @functools.wraps(f)
     def wrapper_common_options(*args, **kwargs):
@@ -116,6 +117,8 @@ def multiwfn(
     Batch mode: pass a directory with -d; each wavefunction file inside
     becomes a separate job (CDFT batches instead pair three charge-state
     files per molecule by filename patterns).
+
+    Gaussian .chk inputs are converted during execution using formchk.
     """
     ctx.ensure_object(dict)
 
@@ -202,14 +205,15 @@ def build_file_jobs(ctx, job_cls, skip_completed):
         for filename in _batch_files(ctx):
             job_label = _label_from_filename(filename, append_label)
             logger.info(f"Creating job {job_label}")
-            jobs.append(
-                job_cls(
-                    filenames=[filename],
-                    settings=job_settings,
-                    label=job_label,
-                    skip_completed=skip_completed,
-                )
+            job = job_cls(
+                filenames=[filename],
+                settings=job_settings,
+                label=job_label,
+                skip_completed=skip_completed,
             )
+            job.consolidated_output = ctx.obj.get("consolidated_output")
+            job.cdft_dir = ctx.obj.get("cdft_dir")
+            jobs.append(job)
         return jobs
 
     filenames = ctx.obj["filenames"]

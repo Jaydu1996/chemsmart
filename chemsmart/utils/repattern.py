@@ -279,6 +279,12 @@ multiwfn_pipop_population_row_pattern = (
     rf"({float_pattern_with_exponential})\s+Net charge:\s+"
     rf"({float_pattern_with_exponential})"
 )
+multiwfn_pipop_spin_population_row_pattern = (
+    rf"\s*(\d+)\(\s*([A-Za-z]+)\s*\)\s+"
+    rf"({float_pattern_with_exponential})\s+"
+    rf"({float_pattern_with_exponential})\s+"
+    rf"{float_pattern_with_exponential}\s+{float_pattern_with_exponential}\s*"
+)
 multiwfn_pipop_num_orbitals_pattern = r"Total number of pi orbitals:\s*(\d+)"
 multiwfn_pipop_num_electrons_pattern = (
     rf"Total number of electrons in pi orbitals:\s*"
